@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torn raffle tracker</title>
+<style>
+:root{--bg:#15181d;--panel:#1d2128;--line:#2c323c;--text:#e7e4dc;--mute:#9aa0a8;--acc:#9bb33e;--warn:#e0883a;--bad:#d9534f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px;max-width:860px;margin-inline:auto}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
+p.sub{color:var(--mute);margin:0 0 16px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+#menu{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}
+#list{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+#list button{text-align:left}#list button.cur{border-color:var(--acc);color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:block;font-size:13px;color:var(--mute)}
+input,select{width:100%;margin-top:3px;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:6px;padding:8px;font:inherit}
+button{background:var(--acc);color:#111;border:0;border-radius:6px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.item{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.item>*{flex:1 1 100px}.item>.nm{flex:2 1 180px}.item>button{flex:0 0 auto}
+.bar{height:14px;background:var(--bg);border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.bar>div{height:100%;background:var(--acc);width:0;transition:width .4s}
+.stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:8px;color:var(--mute)}.stats b{color:var(--text)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:13px}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+td small{display:block;color:var(--mute)}
+a{color:var(--acc)}
+#status{font-size:13px;color:var(--mute)}#status.err{color:var(--bad)}
+#winner{font-size:28px;font-weight:700;margin-top:12px;min-height:40px}
+#log{max-height:180px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--mute);white-space:pre-wrap;word-break:break-word}
+.tiny{padding:3px 8px;font-size:13px}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="ghost" id="menuBtn" aria-label="Raffles menu" aria-expanded="false" aria-controls="menu">☰</button>
+  <h1 id="title">Raffle</h1>
+</header>
+<nav id="menu" hidden>
+  <div id="list"></div>
+  <div class="row" style="margin-top:0">
+    <button id="newR">+ New raffle</button>
+    <button class="ghost" id="ren">Rename</button>
+    <button class="ghost" id="del">Delete</button>
+  </div>
+</nav>
+<p class="sub">Keep this page open. Every raffle is tracked at the same time, whichever one you are viewing.</p>
+
+<section>
+  <h2>Connection</h2>
+  <label>API key (used by all raffles)<input id="key" type="password" autocomplete="off" placeholder="Limited access key"></label>
+  <div class="row">
+    <button id="start">Start counting</button>
+    <button class="ghost" id="check">Check now</button>
+    <button class="ghost" id="stop">Pause</button>
+    <span id="status">Not running.</span>
+  </div>
+  <p class="sub" style="margin:10px 0 0;font-size:13px">Only events received after a raffle starts counting are counted. Your key stays in this browser.</p>
+</section>
+
+<section>
+  <h2>Raffle setup</h2>
+  <div class="grid">
+    <label>Raffle name<input id="name"></label>
+    <label>Code word in message<input id="code" placeholder="RAFFLE"></label>
+    <label>Prize value ($)<input id="prize" type="number" min="0"></label>
+  </div>
+  <h2 style="margin-top:16px">Ticket items</h2>
+  <div id="items"></div>
+  <button class="ghost" id="addItem">+ Add ticket item</button>
+  <p class="sub" style="margin:10px 0 0;font-size:13px">Each item gives its own number of entries, e.g. Bottle of Beer = 1 and Xanax = 1000. Value is what one item is worth to you, used for break-even. If two raffles take the same item, give them different code words.</p>
+</section>
+
+<section>
+  <h2>Break-even</h2>
+  <div class="bar"><div id="fill"></div></div>
+  <div class="stats">
+    <span>Entries: <b id="tEntries">0</b></span>
+    <span>Value in: <b id="tValue">$0</b></span>
+    <span>Players: <b id="tPlayers">0</b></span>
+  </div>
+</section>
+
+<section>
+  <h2>Entries</h2>
+  <table>
+    <thead><tr><th>Player</th><th class="n">Entries</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="row">
+    <button class="ghost" id="addManual">Add entries by hand</button>
+    <button class="ghost" id="exportBtn">Copy entry list</button>
+    <button class="ghost" id="reset">Reset this raffle</button>
+  </div>
+</section>
+
+<section>
+  <h2>Draw</h2>
+  <div class="row" style="margin-top:0">
+    <button id="draw" disabled>Start raffle</button>
+    <span id="drawNote" style="color:var(--mute);font-size:13px"></span>
+  </div>
+  <div id="winner" aria-live="polite"></div>
+  <div id="proof" class="sub" style="font-size:13px"></div>
+</section>
+
+<section>
+  <h2>Event log</h2>
+  <div id="log">Nothing yet.</div>
+</section>
+
+<script>
+const $=id=>document.getElementById(id),now=()=>Math.floor(Date.now()/1000);
+const LS='torn_raffle_v2',OLD='torn_raffle_v1';
+const PRE=['Bottle of Beer','Xanax','Box of Grenades','Can of Goose Juice','Can of Munster','Can of Red Cow','Can of Taurine Elite','Can of Crocozade','Donator Pack','Feathery Hotel Coupon'];
+const PRICE={'Bottle of Beer':825,'Box of Grenades':1150000};
+let S={key:'',cur:'',running:false,seen:[],raffles:{}},timer=null,spinning=false;
+const R=()=>S.raffles[S.cur];
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}};
+const fmt=n=>'$'+Math.round(n).toLocaleString('en-US');
+const uid=()=>'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+function mk(name){const id=uid();S.raffles[id]={id,name,code:'',prize:0,items:[{name:'Bottle of Beer',per:1,price:825}],entries:{},since:S.running?now():0,result:null};return id}
+function setStatus(t,err){$('status').textContent=t;$('status').className=err?'err':''}
+function log(t){const el=$('log');el.textContent=(el.textContent==='Nothing yet.'?'':el.textContent+'\n')+new Date().toLocaleTimeString()+'  '+t;el.scrollTop=el.scrollHeight}
+
+function load(){
+  try{
+    const r=localStorage.getItem(LS);
+    if(r)Object.assign(S,JSON.parse(r));
+    else{const o=JSON.parse(localStorage.getItem(OLD)||'null');if(o)migrate(o)}
+  }catch(e){}
+  if(!Object.keys(S.raffles).length)S.cur=mk('Raffle 1');
+  if(!S.raffles[S.cur])S.cur=Object.keys(S.raffles)[0];
+}
+function migrate(o){
+  const c=o.cfg||{},item=c.item||'Box of Grenades',id=uid(),en={};
+  for(const p in o.entries||{}){const e=o.entries[p];en[p]={name:e.name||'',q:{[item]:e.sent||0},adj:0}}
+  S.key=c.key||'';S.running=!!o.running;S.seen=o.seen||[];
+  S.raffles[id]={id,name:'Raffle 1',code:c.code||'',prize:c.prize||0,items:[{name:item,per:1,price:c.price||0}],entries:en,since:o.since||0,result:o.result||null};
+  S.cur=id;
+}
+const entOf=(r,e)=>Math.max(0,r.items.reduce((s,i)=>s+(e.q[i.name]||0)*i.per,0)+(e.adj||0));
+function tot(r){let t=0,p=0,v=0;for(const id in r.entries){const e=r.entries[id],n=entOf(r,e);if(n>0){t+=n;p++}r.items.forEach(i=>v+=(e.q[i.name]||0)*i.price)}return{t,p,v}}
+function renameItem(r,o,n){if(!o||!n||o===n)return;for(const id in r.entries){const q=r.entries[id].q;if(o in q){q[n]=(q[n]||0)+q[o];delete q[o]}}}
+
+/* menu */
+function toggleMenu(o){$('menu').hidden=!o;$('menuBtn').setAttribute('aria-expanded',o)}
+$('menuBtn').onclick=()=>toggleMenu($('menu').hidden);
+document.addEventListener('click',e=>{if(!$('menu').hidden&&!$('menu').contains(e.target)&&!$('menuBtn').contains(e.target))toggleMenu(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleMenu(false)});
+function renderMenu(){
+  const r=R();$('title').textContent=r.name;document.title=r.name+' · Torn raffle tracker';
+  const l=$('list');l.innerHTML='';
+  Object.values(S.raffles).forEach(x=>{const b=document.createElement('button');b.className='ghost'+(x.id===S.cur?' cur':'');b.textContent=x.name+' · '+tot(x).t+' entries';b.onclick=()=>{S.cur=x.id;save();toggleMenu(false);renderAll()};l.appendChild(b)});
+}
+$('newR').onclick=()=>{const n=(prompt('Raffle name:','Raffle '+(Object.keys(S.raffles).length+1))||'').trim();if(!n)return;S.cur=mk(n);save();toggleMenu(false);renderAll()};
+$('ren').onclick=()=>{const n=(prompt('New name:',R().name)||'').trim();if(!n)return;R().name=n;save();renderAll()};
+$('del').onclick=()=>{
+  const ids=Object.keys(S.raffles);if(ids.length<2){setStatus('You need at least one raffle.',true);toggleMenu(false);return}
+  if(!confirm('Delete "'+R().name+'" and all its entries?'))return;
+  delete S.raffles[S.cur];S.cur=Object.keys(S.raffles)[0];save();toggleMenu(false);renderAll();
+};
+
+/* setup */
+function lab(t,el){const l=document.createElement('label');l.append(t,el);return l}
+function renderItems(){
+  const r=R(),box=$('items');box.innerHTML='';
+  r.items.forEach(it=>{
+    const d=document.createElement('div');d.className='item';
+    const custom=it.c||!PRE.includes(it.name),sel=document.createElement('select');
+    PRE.concat(['Custom…']).forEach(n=>{const o=document.createElement('option');o.value=n==='Custom…'?'__c':n;o.textContent=n;sel.appendChild(o)});
+    sel.value=custom?'__c':it.name;
+    const cn=document.createElement('input');cn.placeholder='Exact item name';cn.value=it.name;cn.hidden=!custom;cn.setAttribute('aria-label','Custom item name');
+    const nm=lab('Item',sel);nm.className='nm';nm.appendChild(cn);
+    const per=document.createElement('input');per.type='number';per.min=1;per.value=it.per;
+    const pr=document.createElement('input');pr.type='number';pr.min=0;pr.value=it.price;
+    const rm=document.createElement('button');rm.className='ghost';rm.textContent='✕';rm.setAttribute('aria-label','Remove '+it.name);rm.disabled=r.items.length<2;
+    sel.onchange=()=>{const v=sel.value;if(v==='__c')it.c=true;else{renameItem(r,it.name,v);it.name=v;it.c=false;if(!it.price&&PRICE[v])it.price=PRICE[v]}save();renderItems();renderBody()};
+    cn.onchange=()=>{const n=cn.value.trim();if(n){renameItem(r,it.name,n);it.name=n}save();renderBody()};
+    per.onchange=()=>{it.per=Math.max(1,parseInt(per.value,10)||1);per.value=it.per;save();renderBody()};
+    pr.onchange=()=>{it.price=Math.max(0,+pr.value||0);save();renderBody()};
+    rm.onclick=()=>{r.items.splice(r.items.indexOf(it),1);save();renderItems();renderBody()};
+    d.append(nm,lab('Entries each',per),lab('Value each ($)',pr),rm);box.appendChild(d);
+  });
+}
+$('addItem').onclick=()=>{const r=R(),n=PRE.find(p=>!r.items.some(i=>i.name===p))||PRE[0];r.items.push({name:n,per:1,price:PRICE[n]||0});save();renderItems();renderBody()};
+$('name').onchange=()=>{R().name=$('name').value.trim()||R().name;save();renderMenu()};
+$('code').onchange=()=>{R().code=$('code').value.trim();save()};
+$('prize').onchange=()=>{R().prize=Math.max(0,+$('prize').value||0);save();renderBody()};
+$('key').onchange=()=>{S.key=$('key').value.trim();save()};
+
+/* display */
+function renderFields(){const r=R();$('name').value=r.name;$('code').value=r.code;$('prize').value=r.prize;$('key').value=S.key;renderItems()}
+function renderBody(){
+  const r=R(),tb=$('rows');tb.innerHTML='';
+  const ids=Object.keys(r.entries).sort((a,b)=>entOf(r,r.entries[b])-entOf(r,r.entries[a]));
+  if(!ids.length)tb.innerHTML='<tr><td colspan="3" style="color:var(--mute)">No entries yet.</td></tr>';
+  ids.forEach(id=>{
+    const e=r.entries[id],tr=document.createElement('tr'),td=document.createElement('td'),a=document.createElement('a'),sm=document.createElement('small');
+    a.href='https://www.torn.com/profiles.php?XID='+id;a.target='_blank';a.rel='noopener';a.textContent=(e.name||'Unknown')+' ['+id+']';
+    const parts=r.items.filter(i=>e.q[i.name]>0).map(i=>e.q[i.name]+' × '+i.name);if(e.adj)parts.push('adjust '+(e.adj>0?'+':'')+e.adj);
+    sm.textContent=parts.join(', ');td.append(a,sm);tr.appendChild(td);
+    const tn=document.createElement('td');tn.className='n';tn.textContent=entOf(r,e).toLocaleString('en-US');tr.appendChild(tn);
+    const tb2=document.createElement('td');tb2.className='n';
+    [['−',-1],['+',1]].forEach(([l,d])=>{const b=document.createElement('button');b.className='ghost tiny';b.textContent=l;b.setAttribute('aria-label',(d>0?'Add':'Remove')+' one entry for '+id);b.onclick=()=>{e.adj=(e.adj||0)+d;save();renderBody();renderMenu()};tb2.append(b,' ')});
+    tr.appendChild(tb2);tb.appendChild(tr);
+  });
+  const {t,p,v}=tot(r);
+  $('tEntries').textContent=t.toLocaleString('en-US');$('tPlayers').textContent=p;
+  $('tValue').textContent=fmt(v)+(r.prize?' / '+fmt(r.prize):'');
+  $('fill').style.width=r.prize?Math.min(100,v/r.prize*100)+'%':'0';
+  $('draw').disabled=spinning||t<=0;
+  $('drawNote').textContent=t<=0?'Unlocks once there are entries.':(r.prize&&v<r.prize?'Break-even not reached yet. Drawing now will ask you to confirm.':'Ready to draw.');
+  if(!spinning){
+    const w=$('winner');w.innerHTML='';$('proof').textContent='';
+    if(r.result){const x=document.createElement('a');x.href='https://www.torn.com/profiles.php?XID='+r.result.win;x.target='_blank';x.rel='noopener';x.textContent=(r.result.name||'Unknown')+' ['+r.result.win+']';w.appendChild(x);
+      $('proof').textContent='Winning entry #'+r.result.pick+' of '+r.result.total+' · drawn '+r.result.at+' with the browser’s secure random generator.'}
+  }
+}
+function renderAll(){renderMenu();renderFields();renderBody()}
+
+/* reading events */
+function parse(text,r){
+  const plain=text.replace(/<[^>]+>/g,' ').replace(/\s+/g,' '),lp=plain.toLowerCase();
+  const its=r.items.filter(i=>i.name&&lp.includes(i.name.toLowerCase())).sort((a,b)=>b.name.length-a.name.length);
+  if(!its.length)return null;
+  if(r.code&&!lp.includes(r.code.toLowerCase()))return{skip:'no code word'};
+  const x=text.match(/XID=(\d+)[^>]*>([^<]*)</i);if(!x)return{skip:'no sender found'};
+  const it=its[0],q=plain.match(new RegExp('(\\d[\\d,]*)\\s*x\\s*'+it.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'));
+  return{id:x[1],name:x[2].trim(),item:it.name,qty:q?parseInt(q[1].replace(/,/g,''),10):1};
+}
+async function poll(){
+  if(!S.key){setStatus('Add your API key.',true);return}
+  const rs=Object.values(S.raffles).filter(r=>r.since);if(!rs.length)return;
+  const from=Math.min(...rs.map(r=>r.since));
+  try{
+    const j=await(await fetch('https://api.torn.com/user/?selections=events&from='+from+'&comment=raffle&key='+encodeURIComponent(S.key))).json();
+    if(j.error){setStatus('Torn API error '+j.error.code+': '+j.error.error,true);log('API error: '+j.error.error);if([2,10,13,16].includes(j.error.code))pause();return}
+    const evs=j.events||{};let added=0;
+    Object.keys(evs).sort((a,b)=>evs[a].timestamp-evs[b].timestamp).forEach(k=>{
+      if(S.seen.includes(k))return;S.seen.push(k);
+      const ev=evs[k];let skip=null,claimed=false;
+      for(const r of rs){
+        if(ev.timestamp<r.since)continue;
+        const res=parse(ev.event,r);if(!res)continue;
+        if(res.skip){skip=res.skip;continue}
+        const en=r.entries[res.id]||(r.entries[res.id]={name:res.name,q:{},adj:0});
+        en.name=res.name;en.q[res.item]=(en.q[res.item]||0)+res.qty;added++;claimed=true;
+        const it=r.items.find(i=>i.name===res.item);
+        log('['+r.name+'] +'+res.qty+' × '+res.item+' from '+res.name+' ['+res.id+'] = '+(res.qty*it.per)+' entries');break;
+      }
+      if(!claimed&&skip)log('Ignored an item without a match ('+skip+')');
+    });
+    save();renderBody();renderMenu();
+    setStatus('Last check '+new Date().toLocaleTimeString()+(added?' · '+added+' new':'')+'.');
+  }catch(e){setStatus('Network error. Will retry.',true)}
+}
+function begin(){
+  S.key=$('key').value.trim();if(!S.key){setStatus('Add your API key first.',true);return}
+  Object.values(S.raffles).forEach(r=>{if(!r.since)r.since=now()});
+  S.running=true;save();clearInterval(timer);poll();timer=setInterval(poll,30000);setStatus('Running. Checking every 30 seconds.');
+}
+function pause(){S.running=false;clearInterval(timer);save();setStatus('Paused.')}
+$('start').onclick=begin;
+$('check').onclick=()=>{S.key=$('key').value.trim();save();poll()};
+$('stop').onclick=pause;
+
+/* entries tools */
+$('addManual').onclick=()=>{
+  const id=(prompt('Player ID:')||'').trim();if(!/^\d+$/.test(id))return;
+  const n=parseInt(prompt('Number of entries to add:','1'),10);if(!n)return;
+  const r=R(),en=r.entries[id]||(r.entries[id]={name:prompt('Player name (optional):')||'',q:{},adj:0});en.adj=(en.adj||0)+n;save();renderBody();renderMenu();
+};
+$('exportBtn').onclick=()=>{
+  const r=R(),l=Object.keys(r.entries).map(id=>id+'\t'+(r.entries[id].name||'')+'\t'+entOf(r,r.entries[id]));
+  navigator.clipboard.writeText('id\tname\tentries\n'+l.join('\n')).then(()=>setStatus('Entry list copied.'),()=>setStatus('Copy failed.',true));
+};
+$('reset').onclick=()=>{
+  const r=R();if(!confirm('Delete all entries in "'+r.name+'" and start over?'))return;
+  r.entries={};r.result=null;r.since=S.running?now():0;save();renderAll();log('Reset '+r.name+'.');
+};
+
+/* draw */
+function rand(n){const m=Math.floor(4294967296/n)*n,a=new Uint32Array(1);do{crypto.getRandomValues(a)}while(a[0]>=m);return a[0]%n}
+$('draw').onclick=()=>{
+  const r=R(),{t,v}=tot(r);if(t<=0)return;
+  if(r.prize&&v<r.prize&&!confirm('Break-even not reached ('+fmt(v)+' of '+fmt(r.prize)+'). Draw anyway?'))return;
+  const list=Object.keys(r.entries).map(id=>[id,entOf(r,r.entries[id])]).filter(x=>x[1]>0);
+  const pick=rand(t);let acc=0,win=list[0][0];
+  for(const [id,n] of list){acc+=n;if(pick<acc){win=id;break}}
+  const names=list.map(x=>r.entries[x[0]].name||x[0]);
+  spinning=true;$('draw').disabled=true;$('proof').textContent='';
+  let ticks=0;const spin=setInterval(()=>{
+    $('winner').textContent=names[Math.floor(Math.random()*names.length)];
+    if(++ticks>50){
+      clearInterval(spin);spinning=false;
+      r.result={win,name:r.entries[win].name||'',pick:pick+1,total:t,at:new Date().toLocaleString()};
+      save();renderBody();log('['+r.name+'] Winner: '+(r.result.name)+' ['+win+'] (entry '+(pick+1)+'/'+t+')');
+    }
+  },60);
+};
+
+load();renderAll();
+if(S.running&&S.key)begin();
+</script>
+</body>
+</html>
